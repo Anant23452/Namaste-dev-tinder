@@ -14,7 +14,7 @@ payementRoute.post("/payment/create", userAuth, async (req, res) => {
         })
         //save data to database 
 
-        console.log(data)
+        console.log(order)
         //return back my order to json
         res.json(order)
 
