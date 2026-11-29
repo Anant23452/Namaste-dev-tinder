@@ -1,9 +1,13 @@
+const path = require("path");
+require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
+
 const express = require("express");
 const connectDB = require("./config/database");
 const cookieParser = require("cookie-parser");
 const cors = require("cors");
 const http = require("http");
 const initializeSocket = require("./utils/socket");
+require("./utils/cronjob")
 
 const app = express();
 
@@ -40,6 +44,7 @@ const profileRouter = require("./routes/profile");
 const requestRouter = require("./routes/request");
 const userRouter = require("./routes/user");
 const chatRouter = require("./routes/chat");
+const payementRoute = require("./routes/premium");
 
 // Mount Routes
 app.use("/", authRouter);
@@ -47,17 +52,20 @@ app.use("/", profileRouter);
 app.use("/", requestRouter);
 app.use("/", userRouter);
 app.use("/", chatRouter);
+app.use("/",payementRoute)
 
 // Create HTTP Server & Integrate Socket.io
 const server = http.createServer(app);
 initializeSocket(server);
 
 // Database Connection & Server Startup
+const PORT = process.env.PORT || 7777;
+
 connectDB()
   .then(() => {
     console.log("Database connection established...");
-    server.listen(7777, () => {
-      console.log("Server is successfully listening on port 7777...");
+    server.listen(PORT, () => {
+      console.log(`Server is successfully listening on port ${PORT}...`);
     });
   })
   .catch((err) => {
