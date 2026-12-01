@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const validator = require("validator");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcrypt");
+const { SESSION_SECONDS } = require("../utils/session");
 
 const userSchema = new mongoose.Schema(
   {
@@ -29,11 +30,7 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
-      validate(value) {
-        if (!validator.isStrongPassword(value)) {
-          throw new Error("Enter a Strong Password: " + value);
-        }
-      },
+      select: false,
     },
     age: {
       type: Number,
@@ -65,14 +62,21 @@ const userSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    toJSON: {
+      transform: (_document, value) => {
+        delete value.password;
+        return value;
+      },
+    },
   }
 );
 
 userSchema.methods.getJWT = async function () {
   const user = this;
 
-  const token = await jwt.sign({ _id: user._id }, process.env.JWT_SECRET, {
-    expiresIn: "7d",
+  const token = await jwt.sign({ _id: user._id.toString() }, process.env.JWT_SECRET, {
+    algorithm: "HS256",
+    expiresIn: SESSION_SECONDS,
   });
 
   return token;

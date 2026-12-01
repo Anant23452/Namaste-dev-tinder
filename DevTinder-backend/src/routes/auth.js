@@ -4,6 +4,8 @@ const authRouter = express.Router();
 const { validateSignUpData } = require("../utils/validation");
 const User = require("../models/user");
 const bcrypt = require("bcrypt");
+const { setSessionCookie, clearSessionCookie } = require("../utils/session");
+const { toPublicUser } = require("../utils/publicUser");
 
 authRouter.post("/signup", async (req, res) => {
   try {
@@ -22,9 +24,8 @@ authRouter.post("/signup", async (req, res) => {
       skills,
     } = req.body;
 
-    // Encrypt the password
+    // Hash the password before storage; never log credentials or hashes.
     const passwordHash = await bcrypt.hash(password, 10);
-    console.log(passwordHash);
 
     // Creating a new instance of the User model
     const user = new User({
@@ -42,11 +43,8 @@ authRouter.post("/signup", async (req, res) => {
     const savedUser = await user.save();
     const token = await savedUser.getJWT();
 
-    res.cookie("token", token, {
-      expires: new Date(Date.now() + 8 * 3600000),
-    });
-
-    res.json({ message: "User Added successfully!", data: savedUser });
+    setSessionCookie(res, token);
+    res.status(201).json({ message: "User Added successfully!", data: toPublicUser(savedUser) });
   } catch (err) {
     res.status(400).send("ERROR : " + err.message);
   }
@@ -55,37 +53,32 @@ authRouter.post("/signup", async (req, res) => {
 authRouter.post("/login", async (req, res) => {
   try {
     const { emailId, password } = req.body;
-    console.log("👉 Login request received for email:", emailId);
-
-    const user = await User.findOne({ emailId: emailId });
+    if (typeof emailId !== "string" || typeof password !== "string" ||
+        password.length > 1024) {
+      return res.status(401).send("Invalid credentials");
+    }
+    const user = await User.findOne({ emailId: emailId.trim().toLowerCase() }).select("+password");
     if (!user) {
-      console.log("❌ User not found in database for email:", emailId);
-      throw new Error("Invalid credentials");
+      return res.status(401).send("Invalid credentials");
     }
 
     const isPasswordValid = await user.validatePassword(password);
-    console.log("🔑 Password match status:", isPasswordValid);
 
     if (isPasswordValid) {
       const token = await user.getJWT();
 
-      res.cookie("token", token, {
-        expires: new Date(Date.now() + 8 * 3600000),
-      });
-      res.send(user);
+      setSessionCookie(res, token);
+      res.json(toPublicUser(user));
     } else {
-      console.log("❌ Password did not match the stored hash");
-      throw new Error("Invalid credentials");
+      return res.status(401).send("Invalid credentials");
     }
   } catch (err) {
-    res.status(400).send("ERROR : " + err.message);
+    res.status(500).send("Unable to log in. Please try again.");
   }
 });
 
 authRouter.post("/logout", async (req, res) => {
-  res.cookie("token", null, {
-    expires: new Date(Date.now()),
-  });
+  clearSessionCookie(res);
   res.send("Logout Successful!!");
 });
 

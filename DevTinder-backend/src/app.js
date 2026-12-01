@@ -7,25 +7,30 @@ const cookieParser = require("cookie-parser");
 const cors = require("cors");
 const http = require("http");
 const initializeSocket = require("./utils/socket");
+const { getAllowedOrigins, isAllowedOrigin } = require("./config/origins");
 require("./utils/cronjob")
 
 const app = express();
 
 // Configure CORS
-const allowedOrigins = [
-  "http://localhost:5173",
-  "http://localhost:5174",
-  "http://127.0.0.1:5173",
-];
+if (!process.env.JWT_SECRET || !process.env.DB_CONNECTION_SECRET) {
+  throw new Error("Set JWT_SECRET and DB_CONNECTION_SECRET in the server environment.");
+}
+if (process.env.NODE_ENV === "production" &&
+    (process.env.JWT_SECRET.length < 32 ||
+     process.env.JWT_SECRET === "replace_with_a_random_secret_at_least_32_characters" ||
+     getAllowedOrigins().length === 0)) {
+  throw new Error("Production requires a long random JWT_SECRET and explicit CLIENT_ORIGINS.");
+}
 
 app.use(
   cors({
     origin: function (origin, callback) {
       // allow requests with no origin (like mobile apps, curl, postman)
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (isAllowedOrigin(origin)) {
         callback(null, true);
       } else {
-        callback(new Error("Not allowed by CORS"));
+        callback(Object.assign(new Error("Origin is not allowed."), { status: 403 }));
       }
     },
     credentials: true,
@@ -35,7 +40,7 @@ app.use(
 );
 
 // Middleware
-app.use(express.json());
+app.use(express.json({ limit: "16kb" }));
 app.use(cookieParser());
 
 // Import Routes
@@ -53,6 +58,12 @@ app.use("/", requestRouter);
 app.use("/", userRouter);
 app.use("/", chatRouter);
 app.use("/",payementRoute)
+
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = [400, 403, 413].includes(err.status) ? err.status : 500;
+  res.status(status).json({ message: status === 500 ? "An unexpected server error occurred." : err.message });
+});
 
 // Create HTTP Server & Integrate Socket.io
 const server = http.createServer(app);

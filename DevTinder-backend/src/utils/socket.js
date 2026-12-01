@@ -1,61 +1,45 @@
-const socket = require("socket.io");
-const crypto = require("crypto");
+const { Server } = require("socket.io");
 const { Chat } = require("../models/chat");
-
-const getSecretRoomId = (userId, targetUserId) => {
-  return crypto
-    .createHash("sha256")
-    .update([userId, targetUserId].sort().join("$"))
-    .digest("hex");
-};
+const ConnectionRequest = require("../models/connectionRequest");
+const { authenticateSession, readSessionCookie } = require("./session");
+const { isAllowedOrigin } = require("../config/origins");
+const { registerChatHandlers } = require("./chatHandlers");
 
 const initializeSocket = (server) => {
-  const io = socket(server, {
+  const io = new Server(server, {
     cors: {
-      origin: ["http://localhost:5173", "http://localhost:5174", "http://127.0.0.1:5173"],
+      origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
       credentials: true,
     },
+    // CORS alone does not protect WebSocket upgrades.
+    allowRequest: (request, callback) => callback(null, isAllowedOrigin(request.headers.origin)),
+    maxHttpBufferSize: 16 * 1024,
+  });
+
+  io.use(async (socket, next) => {
+    try {
+      const token = readSessionCookie(socket.handshake.headers.cookie);
+      const session = await authenticateSession(token);
+      socket.data.sessionToken = token;
+      socket.data.expiresAt = session.expiresAt;
+      next();
+    } catch {
+      next(new Error("Authentication required"));
+    }
   });
 
   io.on("connection", (socket) => {
-    socket.on("joinChat", ({ firstName, userId, targetUserId }) => {
-      const roomId = getSecretRoomId(userId, targetUserId);
-      socket.join(roomId);
+    const expiresIn = Math.max(0, socket.data.expiresAt - Date.now());
+    const expiryTimer = setTimeout(() => socket.disconnect(true), expiresIn);
+    expiryTimer.unref?.();
+    socket.on("disconnect", () => clearTimeout(expiryTimer));
+    registerChatHandlers(io, socket, {
+      authenticate: authenticateSession,
+      ConnectionRequest,
+      Chat,
     });
-
-    socket.on(
-      "sendMessage",
-      async ({ firstName, lastName, userId, targetUserId, text }) => {
-        try {
-          const roomId = getSecretRoomId(userId, targetUserId);
-
-          let chat = await Chat.findOne({
-            participants: { $all: [userId, targetUserId] },
-          });
-
-          if (!chat) {
-            chat = new Chat({
-              participants: [userId, targetUserId],
-              messages: [],
-            });
-          }
-
-          chat.messages.push({
-            senderId: userId,
-            text,
-          });
-
-          await chat.save();
-
-          io.to(roomId).emit("messageReceived", { firstName, lastName, text });
-        } catch (err) {
-          console.error("Error saving message:", err);
-        }
-      }
-    );
-
-    socket.on("disconnect", () => {});
   });
+  return io;
 };
 
 module.exports = initializeSocket;
